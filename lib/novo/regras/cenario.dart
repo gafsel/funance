@@ -11,7 +11,12 @@ import 'formatos.dart';
 /// sai das contas (pago ou a pagar) e as faturas que vencem no mês. A parte
 /// das faturas é a que se consegue ajustar gastando menos no cartão.
 class Comprometimento {
-  const Comprometimento({required this.entraCentavos, required this.contasCentavos, required this.faturasCentavos});
+  const Comprometimento({
+    required this.entraCentavos,
+    required this.contasCentavos,
+    required this.faturasCentavos,
+    this.faturaAbertaCentavos = 0,
+  });
 
   /// Entradas do mês: o recebido mais o que ainda se espera receber.
   final int entraCentavos;
@@ -22,8 +27,26 @@ class Comprometimento {
   /// Faturas com vencimento no mês, com o que veio da anterior.
   final int faturasCentavos;
 
+  /// Dessas faturas, a parte que ainda está aberta. É a única que dá para
+  /// segurar agora; as fechadas já têm valor certo.
+  final int faturaAbertaCentavos;
+
+  int get faturasFechadasCentavos => faturasCentavos - faturaAbertaCentavos;
   int get comprometidoCentavos => contasCentavos + faturasCentavos;
   int get sobraCentavos => entraCentavos - comprometidoCentavos;
+
+  /// O que passa do que entra: o tamanho do buraco no déficit.
+  int get excessoCentavos => sobraCentavos < 0 ? -sobraCentavos : 0;
+
+  /// Sem entrada lançada não há com o que comparar: vale só o total.
+  bool get semRenda => entraCentavos <= 0;
+
+  /// O que a barra inteira representa: o maior entre o que entra e o que já
+  /// tem destino. Assim o déficit aparece além do marco, em vez de sumir.
+  int get baseCentavos => entraCentavos > comprometidoCentavos ? entraCentavos : comprometidoCentavos;
+
+  /// Onde fica o marco do que entra na barra, de 0 a 1. Nulo sem renda.
+  double? get marco => semRenda || baseCentavos <= 0 ? null : entraCentavos / baseCentavos;
 
   /// Parte do que entra que já tem destino, em pontos percentuais. Nulo sem
   /// entrada para comparar.
@@ -50,10 +73,14 @@ Comprometimento calcularComprometimento({
     }
   }
   var devidoEmFaturas = 0;
+  var emAberto = 0;
   for (final s in faturas) {
-    if (s.fatura.vencimento.startsWith(mes) && s.devidoCentavos > 0) devidoEmFaturas += s.devidoCentavos;
+    if (s.fatura.vencimento.startsWith(mes) && s.devidoCentavos > 0) {
+      devidoEmFaturas += s.devidoCentavos;
+      if (s.aberta) emAberto += s.devidoCentavos;
+    }
   }
-  return Comprometimento(entraCentavos: entra, contasCentavos: sai, faturasCentavos: devidoEmFaturas);
+  return Comprometimento(entraCentavos: entra, contasCentavos: sai, faturasCentavos: devidoEmFaturas, faturaAbertaCentavos: emAberto);
 }
 
 /// Quanto ainda dá numa categoria com limite (ou no resto do estilo de vida).
@@ -74,11 +101,18 @@ class Resto {
 
 /// As categorias de saída com limite definido, as mais críticas primeiro:
 /// quem passou, depois quem está perto, depois o resto pela parte usada.
-List<Resto> restosPorCategoria(ResumoMes? resumo, Iterable<Categoria> categorias) {
+///
+/// `ajustes` é o que cada categoria ganhou ou cedeu só neste mês ("tirar de
+/// outra"); entra somado ao limite.
+List<Resto> restosPorCategoria(ResumoMes? resumo, Iterable<Categoria> categorias, {Map<String, int> ajustes = const {}}) {
   final restos = [
     for (final c in categorias)
       if (c.tipo == 'saida' && !c.arquivada && (c.limiteMensalCentavos ?? 0) > 0)
-        Resto(categoriaId: c.id, limiteCentavos: c.limiteMensalCentavos!, gastoCentavos: resumo?.categorias[c.id]?.$2 ?? 0),
+        Resto(
+          categoriaId: c.id,
+          limiteCentavos: _limiteEfetivo(c, ajustes),
+          gastoCentavos: resumo?.categorias[c.id]?.$2 ?? 0,
+        ),
   ];
   int peso(Resto r) => r.passou ? 0 : (r.perto ? 1 : 2);
   restos.sort((a, b) {
@@ -86,6 +120,57 @@ List<Resto> restosPorCategoria(ResumoMes? resumo, Iterable<Categoria> categorias
     return porPeso != 0 ? porPeso : b.fracao.compareTo(a.fracao);
   });
   return restos;
+}
+
+/// O limite da categoria com o ajuste do mês, nunca abaixo de zero.
+int _limiteEfetivo(Categoria c, Map<String, int> ajustes) {
+  final limite = (c.limiteMensalCentavos ?? 0) + (ajustes[c.id] ?? 0);
+  return limite < 0 ? 0 : limite;
+}
+
+/// Quantos meses olhar para trás antes de dizer que a categoria passa sempre.
+const mesesParaPassarSempre = 3;
+
+/// A categoria atingiu, no mês, o limite que tem hoje? Mês sem resumo conta
+/// como não passou.
+bool _passouNoMes(Categoria categoria, Map<String, ResumoMes> porMes, String mes) => Resto(
+      categoriaId: categoria.id,
+      limiteCentavos: categoria.limiteMensalCentavos ?? 0,
+      gastoCentavos: porMes[mes]?.categorias[categoria.id]?.$2 ?? 0,
+    ).passou;
+
+/// Em quantos dos últimos meses (o `mes` e os três anteriores) a categoria
+/// atingiu o limite que tem hoje.
+int mesesAcimaDoLimite(Categoria categoria, Iterable<ResumoMes> resumos, String mes) {
+  if ((categoria.limiteMensalCentavos ?? 0) <= 0) return 0;
+  final porMes = {for (final r in resumos) r.mes: r};
+  return [for (var i = 0; i <= mesesParaPassarSempre; i++) somarMeses(mes, -i)].where((m) => _passouNoMes(categoria, porMes, m)).length;
+}
+
+/// A categoria passa do limite todo mês: passou neste e em pelo menos dois
+/// dos três anteriores, contra o limite atual. Aí o limite é que está errado,
+/// e a ação certa é ajustá-lo; nos outros casos, tirar de outra categoria.
+bool passaSempre(Categoria categoria, Iterable<ResumoMes> resumos, String mes) {
+  if ((categoria.limiteMensalCentavos ?? 0) <= 0) return false;
+  final porMes = {for (final r in resumos) r.mes: r};
+  if (!_passouNoMes(categoria, porMes, mes)) return false;
+  final anteriores = [for (var i = 1; i <= mesesParaPassarSempre; i++) somarMeses(mes, -i)];
+  return anteriores.where((m) => _passouNoMes(categoria, porMes, m)).length >= 2;
+}
+
+/// Passa `centavos` do limite de `de` para o de `para`, só neste mês.
+/// Devolve o mapa novo de ajustes: o que um ganha o outro cede, e a soma dos
+/// limites não muda. Nunca tira mais do que `de` tem de limite, para nenhum
+/// ficar negativo. As duas categorias ficam no mapa mesmo com ajuste zero:
+/// a marca é gravada com merge, e uma chave apagada não zeraria a gravada.
+Map<String, int> transferirLimite(Map<String, int> ajustes, Categoria de, Categoria para, int centavos) {
+  final novo = {...ajustes};
+  if (de.id == para.id || centavos <= 0) return novo;
+  final disponivel = _limiteEfetivo(de, ajustes);
+  final valor = centavos > disponivel ? disponivel : centavos;
+  novo[de.id] = (ajustes[de.id] ?? 0) - valor;
+  novo[para.id] = (ajustes[para.id] ?? 0) + valor;
+  return novo;
 }
 
 /// O que sobra do teto do estilo de vida para as categorias SEM limite

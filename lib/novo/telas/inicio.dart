@@ -18,11 +18,6 @@ import 'meta.dart';
 import 'pecas.dart';
 import 'revisao.dart';
 
-const _meses = [
-  'janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho',
-  'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro',
-];
-
 class TelaInicio extends ConsumerWidget {
   const TelaInicio({super.key});
 
@@ -30,14 +25,13 @@ class TelaInicio extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final mesa = ehMesa(context);
     const espaco = SizedBox(height: Espacos.g);
-    // A foto do mês: o que dá para gastar, quanto já tem destino, onde está
-    // apertado, os cartões e o que vence. O resto é expansão.
+    // A foto do mês: quanto já tem destino, onde está apertado, os cartões
+    // e o que vence. O resto é expansão.
     final esquerda = <Widget>[
-      const _Heroi(),
+      const BlocoDoComprometimento(),
       espaco,
       const _CampoRapido(),
       const ConviteParaOrganizar(),
-      const BlocoDoComprometimento(),
       const BlocoDoQuantoAindaDa(),
       const _Contas(mostrarContas: false),
       const BlocoDasPendencias(),
@@ -76,81 +70,6 @@ class TelaInicio extends ConsumerWidget {
       ]);
     }
     return Pagina(filhos: [...esquerda, espaco, ...direita]);
-  }
-}
-
-/// O número central: quanto ainda dá para gastar neste mês.
-class _Heroi extends ConsumerStatefulWidget {
-  const _Heroi();
-
-  @override
-  ConsumerState<_Heroi> createState() => _HeroiState();
-}
-
-class _HeroiState extends ConsumerState<_Heroi> {
-  bool _aberto = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final r = ref.watch(livreProvider);
-    final hoje = ref.watch(hojeProvider);
-    final t = Theme.of(context).textTheme;
-    final c = Cores.de(context);
-    final negativo = r.livreCentavos < 0;
-    final mes = hoje.substring(0, 7);
-    final fimDoMes = '${diasNoMes(mes)} de ${_meses[int.parse(mes.substring(5, 7)) - 1]}';
-
-    Widget parcela(String rotulo, String valor, {bool total = false}) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
-          child: Row(children: [
-            Expanded(child: Text(rotulo, style: t.bodyMedium?.copyWith(fontSize: 13, color: total ? c.tinta : c.tinta2, fontWeight: total ? FontWeight.w700 : null))),
-            Text(valor, style: Textos.valor(context, tamanho: 13, cor: total ? c.tinta : c.tinta2)),
-          ]),
-        );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('Livre para gastar', style: t.bodyMedium?.copyWith(fontSize: 13, color: c.tinta2, fontWeight: FontWeight.w500)),
-        const SizedBox(height: 2),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(reais(r.livreCentavos), style: Textos.numerao(context).copyWith(color: negativo ? c.problema : c.tinta)),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          r.rendaCentavos == 0
-              ? 'Lance o que você recebe no mês para este número fazer sentido.'
-              : negativo
-                  ? 'até $fimDoMes · o mês está apertado'
-                  : 'até $fimDoMes · cerca de ${reais(r.porDiaCentavos)} por dia',
-          style: t.bodyMedium?.copyWith(color: c.tinta2),
-        ),
-        if (r.rendaCentavos > 0) ...[
-          const SizedBox(height: 4),
-          InkWell(
-            onTap: () => setState(() => _aberto = !_aberto),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              child: Text(
-                _aberto ? 'Esconder a conta' : 'Como chegamos nesse número',
-                style: t.labelLarge?.copyWith(color: c.primaria),
-              ),
-            ),
-          ),
-          if (_aberto) ...[
-            const SizedBox(height: 6),
-            parcela('Renda do mês', reais(r.rendaCentavos)),
-            parcela('Contas do mês', '− ${reais(r.compromissosCentavos)}'),
-            parcela('Parcela das metas', '− ${reais(r.metasCentavos)}'),
-            parcela('Já gasto', '− ${reais(r.gastoCentavos)}'),
-            const Divider(height: 10),
-            parcela('Livre para gastar', reais(r.livreCentavos), total: true),
-          ],
-        ],
-      ],
-    );
   }
 }
 

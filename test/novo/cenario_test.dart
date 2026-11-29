@@ -22,8 +22,8 @@ Lancamento l(String id, String tipo, int centavos, String data, {bool pago = tru
 Categoria cat(String id, {int? limite, String? grupo = 'conforto'}) =>
     Categoria(id: id, nome: id[0].toUpperCase() + id.substring(1), tipo: 'saida', limiteMensalCentavos: limite, grupo: grupo);
 
-ResumoMes resumo(Map<String, int> gastos) => ResumoMes(
-      mes: '2026-11',
+ResumoMes resumo(Map<String, int> gastos, {String mes = '2026-11'}) => ResumoMes(
+      mes: mes,
       deltaPorConta: const {},
       categorias: {for (final e in gastos.entries) e.key: (0, e.value)},
     );
@@ -66,6 +66,62 @@ void main() {
     test('sem entrada não há percentual', () {
       expect(calcularComprometimento(mes: '2026-11', contas: contas, faturas: const [], lancamentos: const []).percentual, isNull);
     });
+
+    test('no déficit, a barra vai até o comprometido e o marco fica no que entra', () {
+      final c = calcularComprometimento(
+        mes: '2026-11',
+        contas: contas,
+        faturas: [fatura],
+        lancamentos: [
+          l('salario', 'entrada', 300000, '2026-11-05'),
+          l('aluguel', 'saida', 210000, '2026-11-06'),
+        ],
+      );
+      // Entra 3 mil; tem destino 2.100 das contas mais 1.200 da fatura.
+      expect(c.comprometidoCentavos, 330000);
+      expect(c.excessoCentavos, 30000);
+      expect(c.baseCentavos, 330000);
+      expect(c.marco, closeTo(300000 / 330000, 1e-9));
+      expect(c.semRenda, isFalse);
+    });
+
+    test('com sobra, o marco é o fim da barra e não há excesso', () {
+      final c = calcularComprometimento(
+        mes: '2026-11',
+        contas: contas,
+        faturas: const [],
+        lancamentos: [l('salario', 'entrada', 300000, '2026-11-05'), l('aluguel', 'saida', 210000, '2026-11-06')],
+      );
+      expect(c.excessoCentavos, 0);
+      expect(c.baseCentavos, 300000);
+      expect(c.marco, 1.0);
+    });
+
+    test('a fatura aberta fica separada das fechadas', () {
+      // Fecha no dia 20: em 16/11 ainda recebe compras.
+      final aberta = SituacaoDaFatura(
+        const Fatura(id: 'g', contaId: 'cartao', vencimento: '2026-11-28', fechamento: '2026-11-20', inicio: '2026-10-20', fim: '2026-11-19', totalCentavos: 45000),
+        0,
+        hoje,
+      );
+      final c = calcularComprometimento(mes: '2026-11', contas: contas, faturas: [fatura, aberta], lancamentos: const []);
+      expect(c.faturasCentavos, 165000);
+      expect(c.faturaAbertaCentavos, 45000);
+      expect(c.faturasFechadasCentavos, 120000);
+    });
+
+    test('sem renda, vale o total comprometido e não há marco', () {
+      final c = calcularComprometimento(
+        mes: '2026-11',
+        contas: contas,
+        faturas: [fatura],
+        lancamentos: [l('aluguel', 'saida', 210000, '2026-11-06')],
+      );
+      expect(c.semRenda, isTrue);
+      expect(c.comprometidoCentavos, 330000);
+      expect(c.marco, isNull);
+      expect(c.percentual, isNull);
+    });
   });
 
   group('quanto ainda dá', () {
@@ -91,10 +147,70 @@ void main() {
       expect(restoDoEstiloDeVida(gasto, [cat('lazer', limite: 30000)], 150000), isNull);
     });
 
+    test('o ajuste do mês entra somado ao limite', () {
+      final restos = restosPorCategoria(gasto, categorias, ajustes: {'restaurantes': 10000, 'mercado': -10000});
+      final porId = {for (final r in restos) r.categoriaId: r};
+      expect(porId['restaurantes']!.limiteCentavos, 60000);
+      expect(porId['restaurantes']!.passou, isFalse);
+      expect(porId['mercado']!.limiteCentavos, 80000);
+      expect(porId['lazer']!.limiteCentavos, 30000);
+      // Com o reforço, restaurantes sai do estouro e fica só perto do limite.
+      expect(porId['restaurantes']!.perto, isTrue);
+    });
+
     test('atingir o limite já conta como estourado', () {
       expect(const Resto(categoriaId: 'x', limiteCentavos: 30000, gastoCentavos: 30000).passou, isTrue);
       expect(const Resto(categoriaId: 'x', limiteCentavos: 30000, gastoCentavos: 29999).passou, isFalse);
       expect(const Resto(categoriaId: null, limiteCentavos: 0, gastoCentavos: 0).passou, isFalse);
+    });
+  });
+
+  group('limites do mês', () {
+    final restaurantes = cat('restaurantes', limite: 50000);
+    final lazer = cat('lazer', limite: 30000);
+    ResumoMes mes(String m, int gasto) => resumo({'restaurantes': gasto}, mes: m);
+
+    test('passa sempre: passou neste mês e em dois dos três anteriores', () {
+      final resumos = [mes('2026-11', 56000), mes('2026-10', 51000), mes('2026-09', 40000), mes('2026-08', 50000)];
+      expect(passaSempre(restaurantes, resumos, '2026-11'), isTrue);
+      expect(mesesAcimaDoLimite(restaurantes, resumos, '2026-11'), 3);
+    });
+
+    test('não passa sempre: só um dos anteriores passou, ou este mês não passou', () {
+      final umSo = [mes('2026-11', 56000), mes('2026-10', 51000), mes('2026-09', 40000), mes('2026-08', 30000)];
+      expect(passaSempre(restaurantes, umSo, '2026-11'), isFalse);
+      final esteNao = [mes('2026-11', 30000), mes('2026-10', 51000), mes('2026-09', 52000), mes('2026-08', 53000)];
+      expect(passaSempre(restaurantes, esteNao, '2026-11'), isFalse);
+      // O que conta é o limite de hoje, mesmo nos meses antigos.
+      expect(passaSempre(cat('restaurantes', limite: 60000), [mes('2026-11', 60000), mes('2026-10', 56000), mes('2026-09', 59000)], '2026-11'), isFalse);
+    });
+
+    test('sem histórico, não passa sempre', () {
+      expect(passaSempre(restaurantes, [mes('2026-11', 56000)], '2026-11'), isFalse);
+      expect(passaSempre(restaurantes, const [], '2026-11'), isFalse);
+      expect(passaSempre(cat('compras'), [resumo({'compras': 99000})], '2026-11'), isFalse);
+    });
+
+    test('tirar de outra passa o valor de uma para a outra, com soma zero', () {
+      final ajustes = transferirLimite(const {}, lazer, restaurantes, 6000);
+      expect(ajustes, {'lazer': -6000, 'restaurantes': 6000});
+      expect(ajustes.values.fold<int>(0, (s, v) => s + v), 0);
+      // Uma segunda transferência soma sobre a primeira.
+      final depois = transferirLimite(ajustes, restaurantes, lazer, 6000);
+      expect(depois, {'lazer': 0, 'restaurantes': 0});
+      final restos = restosPorCategoria(resumo({'restaurantes': 56000}), [restaurantes, lazer], ajustes: ajustes);
+      expect(restos.fold<int>(0, (s, r) => s + r.limiteCentavos), 80000);
+    });
+
+    test('tirar de outra não deixa o limite de ninguém negativo', () {
+      // Lazer já cedeu 25 mil: só tem 5 mil de limite para ceder.
+      final ajustes = transferirLimite(const {'lazer': -25000, 'restaurantes': 25000}, lazer, restaurantes, 9000);
+      expect(ajustes, {'lazer': -30000, 'restaurantes': 30000});
+      expect(ajustes.values.fold<int>(0, (s, v) => s + v), 0);
+      final restos = restosPorCategoria(null, [restaurantes, lazer], ajustes: ajustes);
+      expect(restos.every((r) => r.limiteCentavos >= 0), isTrue);
+      expect(transferirLimite(const {}, lazer, lazer, 1000), isEmpty);
+      expect(transferirLimite(const {}, lazer, restaurantes, -1000), isEmpty);
     });
   });
 

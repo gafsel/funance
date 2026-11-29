@@ -6,8 +6,10 @@ import '../dados/provedores.dart';
 import '../modelo/modelos.dart';
 import '../regras/cenario.dart';
 import '../regras/formatos.dart';
+import '../regras/mascara.dart';
 import '../regras/organizacao.dart';
 import '../tema/tema_novo.dart';
+import 'categorias.dart';
 import 'detalhe.dart';
 import 'formulario.dart';
 import 'pecas.dart';
@@ -29,7 +31,7 @@ final _restosProvider = Provider<(List<Resto>, Resto?)>((ref) {
   final resumo = (ref.watch(resumosProvider).valueOrNull ?? const <ResumoMes>[]).where((r) => r.mes == mes).firstOrNull;
   final categorias = ref.watch(categoriasProvider).valueOrNull ?? const <Categoria>[];
   return (
-    restosPorCategoria(resumo, categorias),
+    restosPorCategoria(resumo, categorias, ajustes: ref.watch(ajustesDosLimitesProvider)),
     restoDoEstiloDeVida(resumo, categorias, ref.watch(diagnosticoProvider)?.tetoCentavos('conforto')),
   );
 });
@@ -39,8 +41,10 @@ final _pendenciasProvider = Provider<Pendencias>((ref) => calcularPendencias(
       ref.watch(hojeProvider),
     ));
 
-/// Do que entra em cada mês, quanto já tem destino: contas e faturas.
-/// Mostra o mês corrente e o seguinte, que é onde as faturas de agora caem.
+/// O número principal do Início: do que entra no mês, quanto já tem destino
+/// (contas e faturas) e quanto falta ou sobra. A barra tem o que entra como
+/// régua: o que passa do marco é o buraco do mês. Embaixo, uma linha com o
+/// mês seguinte, que é onde as faturas de agora caem.
 class BlocoDoComprometimento extends ConsumerWidget {
   const BlocoDoComprometimento({super.key});
 
@@ -48,76 +52,199 @@ class BlocoDoComprometimento extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = Cores.de(context);
     final t = Theme.of(context).textTheme;
+    final mesa = ehMesa(context);
     final mes = ref.watch(hojeProvider).substring(0, 7);
-    final meses = [mes, somarMeses(mes, 1)];
+    final seguinte = somarMeses(mes, 1);
+    final k = ref.watch(_comprometimentoProvider(mes));
+    final proximo = ref.watch(_comprometimentoProvider(seguinte));
+    final falta = !k.semRenda && k.sobraCentavos < 0;
+    String nome(String m) => nomeDoMes(m).split(' ').first;
 
-    Widget linha(String m) {
-      final k = ref.watch(_comprometimentoProvider(m));
-      final pct = k.percentual;
-      final base = k.entraCentavos > k.comprometidoCentavos ? k.entraCentavos : k.comprometidoCentavos;
-      final nome = nomeDoMes(m).split(' ').first;
-      return InkWell(
-        onTap: () => abrirFolha<void>(context, (_) => _DetalheDoComprometimento(k: k, mes: m), largura: 460),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              Expanded(child: Text(nome, style: t.titleSmall)),
-              Text(
-                pct == null ? (k.comprometidoCentavos > 0 ? 'sem entrada lançada' : 'nada lançado') : '$pct% do que entra',
-                style: t.bodySmall?.copyWith(color: pct != null && pct > 100 ? c.atencao : null),
-              ),
-            ]),
-            if (base > 0) ...[
-              const SizedBox(height: 6),
-              ClipRRect(
-                borderRadius: Raios.pilula,
-                child: SizedBox(
-                  height: 10,
-                  child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    if (k.contasCentavos > 0) Expanded(flex: k.contasCentavos, child: ColoredBox(color: c.primaria)),
-                    if (k.faturasCentavos > 0) Expanded(flex: k.faturasCentavos, child: ColoredBox(color: c.calor)),
-                    if (k.sobraCentavos > 0) Expanded(flex: k.sobraCentavos, child: ColoredBox(color: c.suave)),
-                  ]),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Wrap(spacing: Espacos.g, runSpacing: 2, children: [
-                _Legenda(cor: c.primaria, texto: 'Contas ${reais(k.contasCentavos)}'),
-                _Legenda(cor: c.calor, texto: 'Faturas ${reais(k.faturasCentavos)}'),
-                _Legenda(cor: c.tinta3, texto: 'Entra ${reais(k.entraCentavos)}'),
-              ]),
-              const SizedBox(height: 4),
-              Text(
-                k.sobraCentavos >= 0
-                    ? 'Sobram ${reais(k.sobraCentavos)} depois do que já tem destino.'
-                    : 'Faltam ${reais(-k.sobraCentavos)} para cobrir o que já tem destino.',
-                style: t.bodySmall?.copyWith(color: k.sobraCentavos < 0 ? c.atencao : null),
-              ),
-            ],
-          ]),
-        ),
-      );
+    void detalhe(Comprometimento x, String m) =>
+        abrirFolha<void>(context, (_) => _DetalheDoComprometimento(k: x, mes: m), largura: 460);
+
+    final String numero;
+    final String subtitulo;
+    if (k.semRenda) {
+      // Sem renda não há o que comparar: mostra o que já tem destino e pede
+      // a entrada, em vez de um "faltam" que seria o total inteiro.
+      numero = reais(k.comprometidoCentavos);
+      subtitulo = 'já têm destino. Lance o que você recebe no mês para ver se fecha.';
+    } else if (falta) {
+      numero = 'Faltam ${reais(k.excessoCentavos)}';
+      subtitulo = 'para cobrir o que já tem destino';
+    } else {
+      numero = 'Sobram ${reais(k.sobraCentavos)}';
+      subtitulo = '${k.percentual}% do que entra já tem destino';
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const TituloDeSecao('Comprometimento', detalhe: 'este mês e o próximo'),
-        Lista(filhos: [for (final m in meses) linha(m)]),
-      ],
+    final String linhaDoSeguinte;
+    if (proximo.semRenda) {
+      linhaDoSeguinte = proximo.comprometidoCentavos > 0
+          ? '${reais(proximo.comprometidoCentavos)} já têm destino · sem entrada lançada'
+          : 'nada lançado ainda';
+    } else {
+      linhaDoSeguinte = '${proximo.percentual}% do que entra · '
+          '${proximo.sobraCentavos >= 0 ? 'sobram ${reais(proximo.sobraCentavos)}' : 'faltam ${reais(proximo.excessoCentavos)}'}';
+    }
+
+    return Cartao(
+      padding: EdgeInsets.zero,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        InkWell(
+          onTap: () => detalhe(k, mes),
+          child: Padding(
+            padding: EdgeInsets.all(mesa ? Espacos.g : Espacos.xg),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text(nome(mes).toUpperCase(), style: Textos.sobrancelha(context)),
+              const SizedBox(height: Espacos.xp),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  numero,
+                  style: Textos.numerao(context, tamanho: mesa ? 34 : 38).copyWith(color: falta ? c.problema : c.tinta),
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(subtitulo, style: t.bodyMedium?.copyWith(color: c.tinta2)),
+              if (k.baseCentavos > 0) ...[
+                SizedBox(height: mesa ? Espacos.m : Espacos.g),
+                SizedBox(
+                  height: 20,
+                  child: CustomPaint(painter: _BarraDoComprometimento(k: k, cores: c), size: Size.infinite),
+                ),
+                const SizedBox(height: Espacos.p),
+                Wrap(spacing: Espacos.g, runSpacing: 2, children: [
+                  _Legenda(cor: c.primaria, texto: 'Contas ${reais(k.contasCentavos)}'),
+                  _Legenda(cor: c.calor, texto: 'Faturas ${reais(k.faturasCentavos)}'),
+                  if (!k.semRenda) _Legenda(cor: c.tinta, texto: 'Entra ${reais(k.entraCentavos)}', marco: true),
+                ]),
+              ],
+              if (k.faturaAbertaCentavos > 0) ...[
+                const SizedBox(height: Espacos.p),
+                Text(
+                  '${reais(k.faturaAbertaCentavos)} da fatura aberta ainda dá para segurar.',
+                  style: t.bodySmall?.copyWith(color: c.tinta2),
+                ),
+              ],
+            ]),
+          ),
+        ),
+        const Divider(),
+        InkWell(
+          onTap: () => detalhe(proximo, seguinte),
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: mesa ? Espacos.g : Espacos.xg, vertical: Espacos.m),
+            child: Row(children: [
+              Text(nome(seguinte), style: t.titleSmall),
+              const SizedBox(width: Espacos.p),
+              Expanded(
+                child: Text(
+                  linhaDoSeguinte,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.bodySmall?.copyWith(color: !proximo.semRenda && proximo.sobraCentavos < 0 ? c.atencao : null),
+                ),
+              ),
+              Icon(Icons.chevron_right, size: 18, color: c.tinta2),
+            ]),
+          ),
+        ),
+      ]),
     );
   }
 }
 
+/// A barra do comprometimento. Inteira, ela vale o maior entre o que entra e
+/// o que tem destino; o marco é o que entra. Na ordem: contas, faturas
+/// fechadas e a fatura aberta, hachurada porque ainda dá para segurar. O que
+/// passa do marco leva a hachura de problema por cima, em sentido contrário.
+class _BarraDoComprometimento extends CustomPainter {
+  _BarraDoComprometimento({required this.k, required this.cores});
+  final Comprometimento k;
+  final Cores cores;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final base = k.baseCentavos;
+    if (base <= 0 || size.width <= 0) return;
+    const altura = 12.0;
+    final topo = (size.height - altura) / 2;
+    final barra = Rect.fromLTWH(0, topo, size.width, altura);
+    double x(int centavos) => size.width * centavos / base;
+
+    canvas.save();
+    canvas.clipRRect(RRect.fromRectAndRadius(barra, const Radius.circular(altura / 2)));
+    canvas.drawRect(barra, Paint()..color = cores.suave);
+
+    var inicio = 0.0;
+    Rect trecho(int centavos) {
+      final r = Rect.fromLTWH(inicio, topo, x(centavos), altura);
+      inicio = r.right;
+      return r;
+    }
+
+    canvas.drawRect(trecho(k.contasCentavos), Paint()..color = cores.primaria);
+    canvas.drawRect(trecho(k.faturasFechadasCentavos), Paint()..color = cores.calor);
+    final aberta = trecho(k.faturaAbertaCentavos);
+    if (aberta.width > 0) {
+      canvas.drawRect(aberta, Paint()..color = cores.calorSuave);
+      _hachurar(canvas, aberta, cores.calor, subindo: true);
+    }
+
+    final marco = k.marco;
+    if (marco != null && marco < 1) {
+      _hachurar(canvas, Rect.fromLTRB(size.width * marco, topo, size.width, topo + altura), cores.problema, subindo: false);
+    }
+    canvas.restore();
+
+    // O marco passa um pouco da barra, para se ver mesmo em cima das cores.
+    if (marco != null) {
+      final px = (size.width * marco).clamp(1.0, size.width - 1);
+      canvas.drawLine(Offset(px, 0), Offset(px, size.height), Paint()
+        ..color = cores.tinta
+        ..strokeWidth = 2);
+    }
+  }
+
+  void _hachurar(Canvas canvas, Rect area, Color cor, {required bool subindo}) {
+    const passo = 6.0;
+    final tinta = Paint()
+      ..color = cor
+      ..strokeWidth = 2;
+    canvas.save();
+    canvas.clipRect(area);
+    for (var x0 = area.left - area.height; x0 < area.right + area.height; x0 += passo) {
+      subindo
+          ? canvas.drawLine(Offset(x0, area.bottom), Offset(x0 + area.height, area.top), tinta)
+          : canvas.drawLine(Offset(x0, area.top), Offset(x0 + area.height, area.bottom), tinta);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_BarraDoComprometimento antiga) =>
+      antiga.cores != cores ||
+      antiga.k.entraCentavos != k.entraCentavos ||
+      antiga.k.contasCentavos != k.contasCentavos ||
+      antiga.k.faturasCentavos != k.faturasCentavos ||
+      antiga.k.faturaAbertaCentavos != k.faturaAbertaCentavos;
+}
+
 class _Legenda extends StatelessWidget {
-  const _Legenda({required this.cor, required this.texto});
+  const _Legenda({required this.cor, required this.texto, this.marco = false});
   final Color cor;
   final String texto;
 
+  /// Desenha um traço vertical, como o marco da barra, em vez da bolinha.
+  final bool marco;
+
   @override
   Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
-        Container(width: 8, height: 8, decoration: BoxDecoration(color: cor, shape: BoxShape.circle)),
+        marco
+            ? Container(width: 2, height: 10, color: cor)
+            : Container(width: 8, height: 8, decoration: BoxDecoration(color: cor, shape: BoxShape.circle)),
         const SizedBox(width: 6),
         Text(texto, style: Theme.of(context).textTheme.bodySmall),
       ]);
@@ -149,6 +276,7 @@ class _DetalheDoComprometimento extends StatelessWidget {
           linha('Entra no mês (recebido e a receber)', reais(k.entraCentavos)),
           linha('Sai das contas (pago e a pagar)', '− ${reais(k.contasCentavos)}'),
           linha('Faturas que vencem no mês', '− ${reais(k.faturasCentavos)}'),
+          if (k.faturaAbertaCentavos > 0) linha('Dessas, a fatura ainda aberta', reais(k.faturaAbertaCentavos)),
           const Divider(height: Espacos.xg),
           linha(k.sobraCentavos >= 0 ? 'Sobra' : 'Falta', reais(k.sobraCentavos.abs()), forte: true),
           const SizedBox(height: Espacos.m),
@@ -165,9 +293,10 @@ class _DetalheDoComprometimento extends StatelessWidget {
 
 /// Quanto ainda dá em cada categoria com limite e no resto do estilo de vida.
 ///
-/// Quem já atingiu ou passou do limite sai da lista e vai para uma caixa de
-/// alerta só, com o selo de cada categoria: barra cheia não diz nada, e o
-/// mesmo aviso repetido em três lugares também não.
+/// Quem já atingiu ou passou do limite vira uma linha compacta no fim da
+/// lista, sem barra (barra cheia não diz nada), com quanto passou e o que
+/// fazer: ajustar o limite, se passa todo mês, ou tirar de outra categoria
+/// só neste mês.
 class BlocoDoQuantoAindaDa extends ConsumerStatefulWidget {
   const BlocoDoQuantoAindaDa({super.key});
 
@@ -186,6 +315,8 @@ class _BlocoDoQuantoAindaDaState extends ConsumerState<BlocoDoQuantoAindaDa> {
     final t = Theme.of(context).textTheme;
     final categorias = {for (final x in ref.watch(categoriasProvider).valueOrNull ?? const <Categoria>[]) x.id: x};
     final (restos, estilo) = ref.watch(_restosProvider);
+    final mes = ref.watch(hojeProvider).substring(0, 7);
+    final resumos = ref.watch(resumosProvider).valueOrNull ?? const <ResumoMes>[];
     String nomeDe(Resto r) => r.categoriaId == null ? 'Estilo de vida, o resto' : (categorias[r.categoriaId]?.nome ?? 'Categoria');
 
     final estouradas = [...restos.where((r) => r.passou), if (estilo != null && estilo.passou) estilo];
@@ -215,52 +346,54 @@ class _BlocoDoQuantoAindaDaState extends ConsumerState<BlocoDoQuantoAindaDa> {
       );
     }
 
+    // Estourada: selo, nome, quanto passou e a ação. Quem passa todo mês
+    // está com o limite errado; quem passou agora pede só um remanejamento.
+    Widget estourada(Resto r) {
+      final categoria = categorias[r.categoriaId];
+      final sempre = categoria != null && passaSempre(categoria, resumos, mes);
+      final quanto = r.restaCentavos == 0 ? 'no limite' : 'passou ${reais(-r.restaCentavos)}';
+      final vezes = sempre ? ' · ${mesesAcimaDoLimite(categoria, resumos, mes)}º mês' : '';
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(children: [
+          if (r.categoriaId != null) ...[SeloDaCategoria(categoria: categoria, tamanho: 26), const SizedBox(width: 10)],
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(nomeDe(r), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSmall),
+              Text('$quanto$vezes', maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodySmall?.copyWith(color: c.problema)),
+            ]),
+          ),
+          // O resto do estilo de vida não é uma categoria: não tem limite
+          // próprio para ajustar nem para receber de outra.
+          if (categoria != null) ...[
+            const SizedBox(width: 10),
+            sempre
+                ? BotaoPequeno('Ajustar limite', aoTocar: () => editarCategoria(context, ref, categoria))
+                : BotaoPequeno(
+                    'Tirar de outra',
+                    aoTocar: () => abrirFolha<void>(context, (_) => _TirarDeOutra(para: categoria), largura: 480),
+                  ),
+          ],
+        ]),
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const TituloDeSecao('Quanto ainda dá'),
-        if (estouradas.isNotEmpty) ...[
-          Cartao(
-            cor: c.problemaSuave,
-            semBorda: true,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text(
-                estouradas.length == 1 ? 'Já atingiu o limite do mês' : '${estouradas.length} já atingiram o limite do mês',
-                style: t.titleSmall?.copyWith(color: c.problema),
-              ),
-              const SizedBox(height: Espacos.p),
-              for (final r in estouradas)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(children: [
-                    if (r.categoriaId != null) ...[
-                      SeloDaCategoria(categoria: categorias[r.categoriaId], tamanho: 26),
-                      const SizedBox(width: 10),
-                    ],
-                    Expanded(child: Text(nomeDe(r), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSmall)),
-                    Text(
-                      r.restaCentavos == 0 ? 'no limite de ${reais(r.limiteCentavos)}' : 'passou ${reais(-r.restaCentavos)} de ${reais(r.limiteCentavos)}',
-                      style: t.bodySmall?.copyWith(color: c.problema),
-                    ),
-                  ]),
-                ),
-            ]),
-          ),
-          const SizedBox(height: Espacos.p),
-        ],
-        if (dentro.isEmpty && estiloDentro == null)
-          if (estouradas.isEmpty)
-            const Cartao(
-              padding: EdgeInsets.zero,
-              child: Vazio('Nenhuma categoria com limite ainda. A organização financeira sugere os limites para você.'),
-            )
-          else
-            const SizedBox.shrink()
+        if (dentro.isEmpty && estiloDentro == null && estouradas.isEmpty)
+          const Cartao(
+            padding: EdgeInsets.zero,
+            child: Vazio('Nenhuma categoria com limite ainda. A organização financeira sugere os limites para você.'),
+          )
         else
           Lista(filhos: [
             for (final r in visiveis) linha(r, antes: SeloDaCategoria(categoria: categorias[r.categoriaId])),
             // O resto do estilo de vida (50-30-20) fica sempre à vista.
             if (estiloDentro != null) linha(estiloDentro),
+            // As estouradas também: são as que pedem uma ação.
+            for (final r in estouradas) estourada(r),
             if (dentro.length > _resumidas)
               InkWell(
                 onTap: () => setState(() => _todas = !_todas),
@@ -274,6 +407,136 @@ class _BlocoDoQuantoAindaDaState extends ConsumerState<BlocoDoQuantoAindaDa> {
               ),
           ]),
       ],
+    );
+  }
+}
+
+/// "Tirar de outra": passa parte do limite de uma categoria com folga para a
+/// que estourou, só neste mês. A soma dos limites não muda; no mês seguinte
+/// cada uma volta ao seu limite.
+class _TirarDeOutra extends ConsumerStatefulWidget {
+  const _TirarDeOutra({required this.para});
+  final Categoria para;
+
+  @override
+  ConsumerState<_TirarDeOutra> createState() => _TirarDeOutraState();
+}
+
+class _TirarDeOutraState extends ConsumerState<_TirarDeOutra> {
+  final _valor = TextEditingController();
+  String? _de;
+
+  @override
+  void dispose() {
+    _valor.dispose();
+    super.dispose();
+  }
+
+  void _escolher(Resto doador, int excesso) {
+    final folga = doador.restaCentavos;
+    // Sugere cobrir o que passou, até onde a outra tem folga.
+    final sugerido = excesso < folga ? excesso : folga;
+    setState(() {
+      _de = doador.categoriaId;
+      _valor.text = sugerido > 0 ? reais(sugerido, comSimbolo: false) : '';
+    });
+  }
+
+  Future<void> _tirar(Categoria de, int centavos) async {
+    final repo = ref.read(repositorioProvider);
+    if (repo == null) return;
+    final mes = ref.read(hojeProvider).substring(0, 7);
+    final ajustes = ref.read(ajustesDosLimitesProvider);
+    final novo = transferirLimite(ajustes, de, widget.para, centavos);
+    final mensageiro = ScaffoldMessenger.of(context);
+    Navigator.pop(context);
+    await repo.marcar('limites-$mes', novo);
+    mensageiro
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(
+        duration: const Duration(seconds: 8),
+        content: Text('${reais(centavos)} de ${de.nome} foram para ${widget.para.nome} neste mês.'),
+        // Grava as mesmas chaves com o valor de antes: a marca é com merge.
+        action: SnackBarAction(
+          label: 'Desfazer',
+          onPressed: () => repo.marcar('limites-$mes', {for (final id in novo.keys) id: ajustes[id] ?? 0}),
+        ),
+      ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Cores.de(context);
+    final t = Theme.of(context).textTheme;
+    final mes = ref.watch(hojeProvider).substring(0, 7);
+    final categorias = {for (final x in ref.watch(categoriasProvider).valueOrNull ?? const <Categoria>[]) x.id: x};
+    final (restos, _) = ref.watch(_restosProvider);
+    final alvo = restos.where((r) => r.categoriaId == widget.para.id).firstOrNull;
+    final excesso = alvo == null || alvo.restaCentavos >= 0 ? 0 : -alvo.restaCentavos;
+    final doadores = [
+      for (final r in restos)
+        if (r.categoriaId != widget.para.id && r.restaCentavos > 0 && categorias[r.categoriaId] != null) r,
+    ]..sort((a, b) => b.restaCentavos.compareTo(a.restaCentavos));
+    final escolhido = doadores.where((r) => r.categoriaId == _de).firstOrNull;
+    final centavos = lerCentavos(_valor.text) ?? 0;
+    final demais = escolhido != null && centavos > escolhido.restaCentavos;
+    final pode = escolhido != null && centavos > 0 && !demais;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(Espacos.g, 0, Espacos.g, Espacos.g),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Tirar de outra categoria', style: t.titleLarge),
+          const SizedBox(height: 4),
+          Text(
+            '${widget.para.nome} ${excesso > 0 ? 'passou ${reais(excesso)}' : 'chegou ao limite'}. '
+            'Escolha de onde tirar; vale só para ${nomeDoMes(mes).split(' ').first}.',
+            style: t.bodySmall,
+          ),
+          const SizedBox(height: Espacos.m),
+          if (doadores.isEmpty)
+            const Cartao(padding: EdgeInsets.zero, child: Vazio('Nenhuma outra categoria tem folga neste mês.'))
+          else
+            Lista(filhos: [
+              for (final r in doadores)
+                Linha(
+                  antes: SeloDaCategoria(categoria: categorias[r.categoriaId]),
+                  titulo: categorias[r.categoriaId]!.nome,
+                  detalhe: 'sobram ${reais(r.restaCentavos)} de ${reais(r.limiteCentavos)}',
+                  direita: Icon(
+                    r.categoriaId == _de ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                    size: 20,
+                    color: r.categoriaId == _de ? c.primaria : c.tinta3,
+                  ),
+                  aoTocar: () => _escolher(r, excesso),
+                ),
+            ]),
+          if (escolhido != null) ...[
+            const SizedBox(height: Espacos.m),
+            TextField(
+              controller: _valor,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: [const MascaraDeValor()],
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: 'Quanto tirar',
+                prefixText: r'R$ ',
+                helperText: demais ? null : 'Até ${reais(escolhido.restaCentavos)}, a folga de ${categorias[escolhido.categoriaId]!.nome}.',
+                errorText: demais ? '${categorias[escolhido.categoriaId]!.nome} só tem ${reais(escolhido.restaCentavos)} sobrando.' : null,
+              ),
+            ),
+          ],
+          const SizedBox(height: Espacos.g),
+          Acoes(filhos: [
+            FilledButton(
+              onPressed: pode ? () => _tirar(categorias[escolhido.categoriaId]!, centavos) : null,
+              child: const Text('Tirar'),
+            ),
+          ]),
+        ],
+      ),
     );
   }
 }

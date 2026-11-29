@@ -136,6 +136,15 @@ final metasPausadasProvider = Provider<bool>((ref) {
   return ref.watch(marcasProvider).valueOrNull?.containsKey('pausa-$mes') ?? false;
 });
 
+/// Ajustes dos limites só neste mês ("tirar de outra"): quanto cada
+/// categoria ganhou ou cedeu, em centavos. Ficam na marca `limites-AAAA-MM`;
+/// no mês seguinte vale de novo o limite da categoria.
+final ajustesDosLimitesProvider = Provider<Map<String, int>>((ref) {
+  final mes = ref.watch(hojeProvider).substring(0, 7);
+  final marca = ref.watch(marcasProvider).valueOrNull?['limites-$mes'] ?? const <String, dynamic>{};
+  return {for (final e in marca.entries) if (e.value is num) e.key: (e.value as num).toInt()};
+});
+
 final livreProvider = Provider<LivreParaGastar>((ref) {
   final hoje = ref.watch(hojeProvider);
   return calcularLivre(
