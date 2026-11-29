@@ -197,7 +197,11 @@ class _BarraDoComprometimento extends CustomPainter {
 
     final marco = k.marco;
     if (marco != null && marco < 1) {
-      _hachurar(canvas, Rect.fromLTRB(size.width * marco, topo, size.width, topo + altura), cores.problema, subindo: false);
+      // O excesso cobre as cores de baixo: o que importa além do marco é o
+      // tamanho do buraco, e a hachura fina sobre as cores sumia no tema escuro.
+      final excesso = Rect.fromLTRB(size.width * marco, topo, size.width, topo + altura);
+      canvas.drawRect(excesso, Paint()..color = cores.problemaSuave);
+      _hachurar(canvas, excesso, cores.problema, subindo: false);
     }
     canvas.restore();
 
@@ -494,7 +498,7 @@ class _TirarDeOutraState extends ConsumerState<_TirarDeOutra> {
           const SizedBox(height: 4),
           Text(
             '${widget.para.nome} ${excesso > 0 ? 'passou ${reais(excesso)}' : 'chegou ao limite'}. '
-            'Escolha de onde tirar; vale só para ${nomeDoMes(mes).split(' ').first}.',
+            'Escolha de onde tirar; vale só para ${nomeDoMes(mes).split(' ').first.toLowerCase()}.',
             style: t.bodySmall,
           ),
           const SizedBox(height: Espacos.m),
@@ -762,7 +766,9 @@ class BlocoParaHoje extends ConsumerWidget {
           TipoParaHoje.mesApertado => aviso(
               ponto: c.atencao,
               fundo: c.atencaoSuave,
-              texto: 'Faltam ${reais(i.faltaCentavos)} para fechar o mês. Pausar as metas libera ${reais(i.liberaCentavos)}; só o prazo delas estica.',
+              // Sem o valor do que falta: ele vem da conta do livre (com as
+              // metas) e não bateria com o "Faltam" do comprometimento logo abaixo.
+              texto: 'Com as metas, o mês não fecha. Pausar libera ${reais(i.liberaCentavos)}; só o prazo delas estica.',
               acao: 'Pausar',
               aoTocar: () => repo?.marcar('pausa-$mes', {'em': hoje}),
             ),

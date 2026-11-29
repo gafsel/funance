@@ -65,6 +65,8 @@ Future<void> conectarEmuladores() async {
   // sessão. Sem sessão guardada isso não acontece; o preço é entrar de novo
   // a cada recarga, só neste modo.
   if (kIsWeb) await FirebaseAuth.instance.setPersistence(Persistence.NONE);
-  FirebaseFirestore.instance.useFirestoreEmulator('127.0.0.1', 8080);
+  // A porta 8080 é disputada por outros servidores locais; dá para trocar com
+  // --dart-define=PORTA_FIRESTORE=8085 (e a mesma porta no emulador).
+  FirebaseFirestore.instance.useFirestoreEmulator('127.0.0.1', const int.fromEnvironment('PORTA_FIRESTORE', defaultValue: 8080));
   funcoesDoAmbiente.useFunctionsEmulator('127.0.0.1', 5001);
 }
