@@ -98,19 +98,60 @@ void main() {
     });
   });
 
-  test('pendências: o que venceu e o que vence em sete dias', () {
-    final p = calcularPendencias([
-      l('internet', 'saida', 11990, '2026-11-13', pago: false),
-      l('luz', 'saida', 18900, '2026-11-18', pago: false),
-      l('freela', 'entrada', 120000, '2026-11-21', pago: false),
-      l('longe', 'saida', 5000, '2026-11-30', pago: false),
-      l('pago', 'saida', 5000, '2026-11-10'),
-    ], hoje);
-    expect(p.atrasados.map((x) => x.id), ['internet']);
-    expect(p.proximos.map((x) => x.id), ['luz', 'freela']);
-    expect(p.atrasadoCentavos, 11990);
-    // O que é a receber aparece na lista, mas não soma no "a pagar".
-    expect(p.proximoCentavos, 18900);
+  group('pendências', () {
+    test('o que venceu e o que vence em sete dias, de saída', () {
+      final p = calcularPendencias([
+        l('internet', 'saida', 11990, '2026-11-13', pago: false),
+        l('luz', 'saida', 18900, '2026-11-18', pago: false),
+        l('longe', 'saida', 5000, '2026-11-30', pago: false),
+        l('pago', 'saida', 5000, '2026-11-10'),
+      ], hoje);
+      expect(p.aPagarAtrasados.map((x) => x.id), ['internet']);
+      expect(p.aPagarProximos.map((x) => x.id), ['luz']);
+      expect(p.aPagarAtrasadoCentavos, 11990);
+      expect(p.aPagarProximoCentavos, 18900);
+    });
+
+    test('entrada não entra em a pagar, nem na contagem nem no valor', () {
+      final p = calcularPendencias([
+        l('luz', 'saida', 18900, '2026-11-18', pago: false),
+        l('freela', 'entrada', 120000, '2026-11-21', pago: false),
+        l('estorno', 'entrada', 4000, '2026-11-10', pago: false),
+      ], hoje);
+      expect(p.aPagarAtrasados, isEmpty);
+      expect(p.aPagarAtrasadoCentavos, 0);
+      expect(p.aPagarProximos.map((x) => x.id), ['luz']);
+      expect(p.aPagarProximoCentavos, 18900);
+    });
+
+    test('entrada atrasada e entrada próxima vão para a receber, as atrasadas primeiro', () {
+      final p = calcularPendencias([
+        l('freela', 'entrada', 120000, '2026-11-21', pago: false),
+        l('estorno', 'entrada', 4000, '2026-11-10', pago: false),
+        l('reembolso', 'entrada', 2500, '2026-11-16', pago: false),
+        l('recebida', 'entrada', 9000, '2026-11-12'),
+      ], hoje);
+      expect(p.aReceberAtrasados.map((x) => x.id), ['estorno']);
+      expect(p.aReceberProximos.map((x) => x.id), ['reembolso', 'freela']);
+      expect(p.aReceberAtrasadoCentavos, 4000);
+      expect(p.aReceberProximoCentavos, 122500);
+      expect(p.aReceber.map((x) => x.id), ['estorno', 'reembolso', 'freela']);
+    });
+
+    test('o limite é hoje mais sete dias, inclusive; hoje não é atraso', () {
+      final p = calcularPendencias([
+        l('ontem', 'saida', 100, '2026-11-15', pago: false),
+        l('hoje', 'saida', 200, '2026-11-16', pago: false),
+        l('no-limite', 'saida', 300, '2026-11-23', pago: false),
+        l('passou-do-limite', 'saida', 400, '2026-11-24', pago: false),
+        l('entrada-no-limite', 'entrada', 500, '2026-11-23', pago: false),
+        l('entrada-fora', 'entrada', 600, '2026-11-24', pago: false),
+      ], hoje);
+      expect(p.aPagarAtrasados.map((x) => x.id), ['ontem']);
+      expect(p.aPagarProximos.map((x) => x.id), ['hoje', 'no-limite']);
+      expect(p.aReceberProximos.map((x) => x.id), ['entrada-no-limite']);
+      expect(p.aReceberAtrasados, isEmpty);
+    });
   });
 
   group('organização', () {

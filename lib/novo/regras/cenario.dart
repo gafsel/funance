@@ -105,22 +105,41 @@ Resto? restoDoEstiloDeVida(ResumoMes? resumo, Iterable<Categoria> categorias, in
   );
 }
 
-/// O que está atrasado e o que vence nos próximos sete dias.
+/// O que está atrasado e o que vence nos próximos sete dias, com o que se
+/// paga separado do que se recebe: entrada não pode inflar nem a contagem nem
+/// o valor do "a pagar".
 class Pendencias {
-  const Pendencias(this.atrasados, this.proximos);
-  final List<Lancamento> atrasados;
-  final List<Lancamento> proximos;
+  const Pendencias({
+    required this.aPagarAtrasados,
+    required this.aPagarProximos,
+    required this.aReceberAtrasados,
+    required this.aReceberProximos,
+  });
+  final List<Lancamento> aPagarAtrasados;
+  final List<Lancamento> aPagarProximos;
+  final List<Lancamento> aReceberAtrasados;
+  final List<Lancamento> aReceberProximos;
 
-  static int _aPagar(List<Lancamento> ls) => ls.fold<int>(0, (s, l) => s + (l.ehEntrada ? 0 : l.valorCentavos));
-  int get atrasadoCentavos => _aPagar(atrasados);
-  int get proximoCentavos => _aPagar(proximos);
+  static int _soma(List<Lancamento> ls) => ls.fold<int>(0, (s, l) => s + l.valorCentavos);
+  int get aPagarAtrasadoCentavos => _soma(aPagarAtrasados);
+  int get aPagarProximoCentavos => _soma(aPagarProximos);
+  int get aReceberAtrasadoCentavos => _soma(aReceberAtrasados);
+  int get aReceberProximoCentavos => _soma(aReceberProximos);
+
+  /// Os recebimentos numa lista só, os atrasados primeiro.
+  List<Lancamento> get aReceber => [...aReceberAtrasados, ...aReceberProximos];
 }
 
 Pendencias calcularPendencias(Iterable<Lancamento> previstos, String hoje) {
   final limite = somarDias(hoje, 7);
   final abertos = previstos.where((l) => l.previsto).toList()..sort((a, b) => a.data.compareTo(b.data));
+  List<Lancamento> atrasados(bool entrada) => [for (final l in abertos) if (l.ehEntrada == entrada && l.data.compareTo(hoje) < 0) l];
+  List<Lancamento> proximos(bool entrada) =>
+      [for (final l in abertos) if (l.ehEntrada == entrada && l.data.compareTo(hoje) >= 0 && l.data.compareTo(limite) <= 0) l];
   return Pendencias(
-    [for (final l in abertos) if (l.data.compareTo(hoje) < 0) l],
-    [for (final l in abertos) if (l.data.compareTo(hoje) >= 0 && l.data.compareTo(limite) <= 0) l],
+    aPagarAtrasados: atrasados(false),
+    aPagarProximos: proximos(false),
+    aReceberAtrasados: atrasados(true),
+    aReceberProximos: proximos(true),
   );
 }

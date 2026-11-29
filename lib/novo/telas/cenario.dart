@@ -293,7 +293,12 @@ class BlocoDasPendencias extends ConsumerWidget {
           child: Cartao(
             onTap: itens.isEmpty
                 ? null
-                : () => abrirFolha<void>(context, (_) => _ListaDePendencias(atrasados: atrasado), largura: 520, alta: true),
+                : () => abrirFolha<void>(
+                      context,
+                      (_) => _ListaDePendencias(conjunto: atrasado ? _Conjunto.aPagarAtrasados : _Conjunto.aPagarProximos),
+                      largura: 520,
+                      alta: true,
+                    ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(
                 '$rotulo · ${itens.length}',
@@ -309,29 +314,78 @@ class BlocoDasPendencias extends ConsumerWidget {
           ),
         );
 
+    // Os recebimentos ficam numa linha discreta: não é o que pesa no mês, mas
+    // quem espera um dinheiro quer ver se ele chegou. Sem nada a receber, some.
+    Widget aReceber() {
+      final atrasados = p.aReceberAtrasados.length;
+      final proximos = p.aReceberProximos.length;
+      if (atrasados == 0 && proximos == 0) return const SizedBox.shrink();
+      final estilo = t.bodySmall?.copyWith(color: c.tinta2);
+      final valor = proximos > 0 ? p.aReceberProximoCentavos : p.aReceberAtrasadoCentavos;
+      return Padding(
+        padding: const EdgeInsets.only(top: Espacos.p),
+        child: InkWell(
+          borderRadius: Raios.p,
+          onTap: () => abrirFolha<void>(context, (_) => const _ListaDePendencias(conjunto: _Conjunto.aReceber), largura: 520, alta: true),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: Espacos.p, horizontal: 2),
+            child: Row(children: [
+              Expanded(
+                child: Text.rich(
+                  TextSpan(style: estilo, children: [
+                    TextSpan(text: proximos > 0 ? 'A receber em 7 dias · $proximos · ${reais(valor)}' : 'A receber'),
+                    if (atrasados > 0)
+                      TextSpan(
+                        text: ' · $atrasados ${atrasados == 1 ? 'atrasado' : 'atrasados'}${proximos > 0 ? '' : ' · ${reais(valor)}'}',
+                        style: TextStyle(color: c.atencao),
+                      ),
+                  ]),
+                ),
+              ),
+              Icon(Icons.chevron_right, size: 18, color: c.tinta2),
+            ]),
+          ),
+        ),
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const TituloDeSecao('Contas a pagar'),
+        const TituloDeSecao('A pagar'),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          total('Atrasado', p.atrasados, p.atrasadoCentavos, atrasado: true),
+          total('Atrasado', p.aPagarAtrasados, p.aPagarAtrasadoCentavos, atrasado: true),
           const SizedBox(width: Espacos.p),
-          total('Próximos 7 dias', p.proximos, p.proximoCentavos, atrasado: false),
+          total('Próximos 7 dias', p.aPagarProximos, p.aPagarProximoCentavos, atrasado: false),
         ]),
+        aReceber(),
       ],
     );
   }
 }
 
+/// Qual recorte das pendências a lista mostra. O que se recebe vem numa lista
+/// só, com os atrasados primeiro.
+enum _Conjunto { aPagarAtrasados, aPagarProximos, aReceber }
+
 class _ListaDePendencias extends ConsumerWidget {
-  const _ListaDePendencias({required this.atrasados});
-  final bool atrasados;
+  const _ListaDePendencias({required this.conjunto});
+  final _Conjunto conjunto;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final hoje = ref.watch(hojeProvider);
     final p = ref.watch(_pendenciasProvider);
-    final itens = atrasados ? p.atrasados : p.proximos;
+    final itens = switch (conjunto) {
+      _Conjunto.aPagarAtrasados => p.aPagarAtrasados,
+      _Conjunto.aPagarProximos => p.aPagarProximos,
+      _Conjunto.aReceber => p.aReceber,
+    };
+    final titulo = switch (conjunto) {
+      _Conjunto.aPagarAtrasados => 'Atrasado',
+      _Conjunto.aPagarProximos => 'Próximos 7 dias',
+      _Conjunto.aReceber => 'A receber',
+    };
     final contas = {for (final x in ref.watch(contasProvider).valueOrNull ?? const <Conta>[]) x.id: x};
     final categorias = {for (final x in ref.watch(categoriasProvider).valueOrNull ?? const <Categoria>[]) x.id: x};
     final t = Theme.of(context).textTheme;
@@ -339,7 +393,7 @@ class _ListaDePendencias extends ConsumerWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(Espacos.g, 0, Espacos.g, Espacos.g),
       children: [
-        Text(atrasados ? 'Atrasado' : 'Próximos 7 dias', style: t.titleLarge),
+        Text(titulo, style: t.titleLarge),
         const SizedBox(height: Espacos.m),
         if (itens.isEmpty)
           const Cartao(padding: EdgeInsets.zero, child: Vazio('Nada por aqui.'))
