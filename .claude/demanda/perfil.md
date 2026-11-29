@@ -10,7 +10,7 @@ repositorios:
   - nome: funances (raiz)
     papel: app Flutter único (celular + web + macOS); backend em functions/ (Node 22, TypeScript)
     build: flutter analyze lib/novo test/novo
-    teste: flutter test test/novo   # um arquivo: flutter test test/novo/<x>_test.dart
+    teste: flutter test   # a suíte inteira: test/design_hygiene_test.dart vale para lib/novo também; um arquivo: flutter test test/novo/<x>_test.dart
     base: main (commits direto no main; publicação só por tag v*)
     referencias:
       regra pura (sem Flutter, testável): lib/novo/regras/cenario.dart + test/novo/cenario_test.dart

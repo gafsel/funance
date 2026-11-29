@@ -609,7 +609,7 @@ class BlocoDasPendencias extends ConsumerWidget {
                     if (atrasados > 0)
                       TextSpan(
                         text: ' · $atrasados ${atrasados == 1 ? 'atrasado' : 'atrasados'}${proximos > 0 ? '' : ' · ${reais(valor)}'}',
-                        style: TextStyle(color: c.atencao),
+                        style: estilo?.copyWith(color: c.atencao),
                       ),
                   ]),
                 ),
@@ -735,7 +735,8 @@ class BlocoParaHoje extends ConsumerWidget {
 
     // Um aviso: ponto, texto e, se houver, o botão. Sem botão, a linha toda abre.
     Widget aviso({required Color ponto, required String texto, Color? fundo, String? acao, VoidCallback? aoTocar}) => Material(
-          color: fundo ?? Colors.transparent,
+          type: fundo == null ? MaterialType.transparency : MaterialType.canvas,
+          color: fundo,
           child: InkWell(
             onTap: acao == null ? aoTocar : null,
             child: Padding(
