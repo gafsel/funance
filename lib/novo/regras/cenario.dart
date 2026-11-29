@@ -2,6 +2,7 @@ import '../modelo/modelos.dart';
 import 'distribuicao.dart';
 import 'faturas.dart';
 import 'formatos.dart';
+import 'livre.dart';
 
 /// A "foto" do mês que abre o app: quanto do que entra já tem destino, o
 /// que ainda dá para gastar em cada categoria com limite e o que está
@@ -228,3 +229,45 @@ Pendencias calcularPendencias(Iterable<Lancamento> previstos, String hoje) {
     aReceberProximos: proximos(true),
   );
 }
+
+/// O que pede ação hoje, na ordem em que aparece na lista "Para hoje".
+enum TipoParaHoje { atrasada, venceHoje, mesApertado, metasPausadas, conferencia, revisao }
+
+/// Um item de "Para hoje". Conta atrasada ou que vence hoje traz o
+/// [lancamento]; o mês apertado traz o que [faltaCentavos] e o que a pausa das
+/// metas [liberaCentavos]; a conferência traz quantos [passos] estão parados.
+class ItemParaHoje {
+  const ItemParaHoje(this.tipo, {this.lancamento, this.faltaCentavos = 0, this.liberaCentavos = 0, this.passos = 0});
+  final TipoParaHoje tipo;
+  final Lancamento? lancamento;
+  final int faltaCentavos;
+  final int liberaCentavos;
+  final int passos;
+}
+
+/// Monta a lista "Para hoje": atrasadas, o que vence hoje, mês apertado ou
+/// metas pausadas, conferência e revisão. Só conta a pagar entra (recebimento
+/// não pede ação do dia) e só o que está atrasado ou vence hoje; o que vence
+/// nos próximos dias fica no bloco "A pagar". Vazia, a tela esconde o bloco.
+///
+/// `passosSemConferir` é quantas contas e faturas estão há uma semana ou mais
+/// sem conferir. O mês só está apertado com renda lançada e metas a pausar: sem
+/// elas, pausar não resolve nada.
+List<ItemParaHoje> itensParaHoje({
+  required Pendencias pendencias,
+  required String hoje,
+  required bool revisaoFeita,
+  required int passosSemConferir,
+  required LivreParaGastar livre,
+  required bool metasPausadas,
+}) =>
+    [
+      for (final l in pendencias.aPagarAtrasados) ItemParaHoje(TipoParaHoje.atrasada, lancamento: l),
+      for (final l in pendencias.aPagarProximos)
+        if (l.data == hoje) ItemParaHoje(TipoParaHoje.venceHoje, lancamento: l),
+      if (livre.livreCentavos < 0 && livre.rendaCentavos > 0 && livre.metasCentavos > 0)
+        ItemParaHoje(TipoParaHoje.mesApertado, faltaCentavos: -livre.livreCentavos, liberaCentavos: livre.metasCentavos),
+      if (metasPausadas) const ItemParaHoje(TipoParaHoje.metasPausadas),
+      if (passosSemConferir > 0) ItemParaHoje(TipoParaHoje.conferencia, passos: passosSemConferir),
+      if (!revisaoFeita) const ItemParaHoje(TipoParaHoje.revisao),
+    ];

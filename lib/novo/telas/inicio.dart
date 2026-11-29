@@ -10,66 +10,120 @@ import '../regras/metas.dart';
 import '../tema/tema_novo.dart';
 import 'casca.dart';
 import 'cenario.dart';
-import 'conferencia.dart';
 import 'conta.dart';
 import 'fatura.dart';
 import 'lancar.dart';
 import 'meta.dart';
 import 'pecas.dart';
-import 'revisao.dart';
 
 class TelaInicio extends ConsumerWidget {
   const TelaInicio({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final mesa = ehMesa(context);
     const espaco = SizedBox(height: Espacos.g);
-    // A foto do mês: quanto já tem destino, onde está apertado, os cartões
-    // e o que vence. O resto é expansão.
-    final esquerda = <Widget>[
-      const BlocoDoComprometimento(),
-      espaco,
-      const _CampoRapido(),
-      const ConviteParaOrganizar(),
-      const BlocoDoQuantoAindaDa(),
-      const _Contas(mostrarContas: false),
-      const BlocoDasPendencias(),
+    // O que se faz agora e a foto do mês: lançar, o que pede ação hoje, quanto
+    // do que entra já tem destino e onde está apertado.
+    const foto = <Widget>[
+      _CampoRapido(),
+      ConviteParaOrganizar(),
+      BlocoParaHoje(),
+      SizedBox(height: Espacos.g),
+      BlocoDoComprometimento(),
+      BlocoDoQuantoAindaDa(),
     ];
-    final direita = <Widget>[const ConviteParaConferir(), const _Passo(), const _Avisos(), const _MetasResumo(), const _Contas(mostrarCartoes: false)];
 
-    // Tela larga: três colunas. O que se faz agora, o que orienta, e as contas.
+    // Tela larga: três colunas. A foto do mês, o que vence e os cartões, e o
+    // que orienta (próximo passo, metas) com os saldos.
     if (ehTelaLarga(context)) {
       return Pagina(filhos: [
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(flex: 5, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: esquerda)),
+            Expanded(flex: 5, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: foto)),
             const SizedBox(width: Espacos.xg),
             const Expanded(
               flex: 4,
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [ConviteParaConferir(), _Passo(), _Avisos(), _MetasResumo()]),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [BlocoDasPendencias(semTopo: true), _Contas(mostrarContas: false)]),
             ),
             const SizedBox(width: Espacos.xg),
-            const Expanded(flex: 4, child: _Contas(semTopo: true, mostrarCartoes: false)),
+            Expanded(
+              flex: 4,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _maisDoInicio()),
+            ),
           ],
         ),
       ]);
     }
 
-    if (mesa) {
+    // Mesa: a foto à esquerda; à direita o que vence e o resto, sem recolher.
+    if (ehMesa(context)) {
       return Pagina(filhos: [
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: esquerda)),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: foto)),
             const SizedBox(width: Espacos.xg),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: direita)),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const BlocoDasPendencias(semTopo: true),
+                const _Contas(mostrarContas: false),
+                espaco,
+                ..._maisDoInicio(),
+              ]),
+            ),
           ],
         ),
       ]);
     }
-    return Pagina(filhos: [...esquerda, espaco, ...direita]);
+
+    // Celular: a foto, o que vence e os cartões; o resto fica em "Ver mais".
+    return Pagina(filhos: [
+      ...foto,
+      const BlocoDasPendencias(),
+      const _Contas(mostrarContas: false),
+      const _VerMais(),
+    ]);
+  }
+}
+
+/// O que orienta e o que é de consulta: próximo passo, metas e os saldos das
+/// contas. No celular fica recolhido em "Ver mais".
+List<Widget> _maisDoInicio() => [
+      const _Passo(),
+      const _MetasResumo(),
+      const _Contas(mostrarCartoes: false),
+    ];
+
+/// "Ver mais" do celular: recolhido por padrão, sem guardar a escolha.
+class _VerMais extends StatefulWidget {
+  const _VerMais();
+
+  @override
+  State<_VerMais> createState() => _VerMaisState();
+}
+
+class _VerMaisState extends State<_VerMais> {
+  bool _aberto = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Cores.de(context);
+    final t = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: Espacos.g),
+        Center(
+          child: TextButton.icon(
+            onPressed: () => setState(() => _aberto = !_aberto),
+            icon: Icon(_aberto ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 20, color: c.primaria),
+            label: Text(_aberto ? 'Ver menos' : 'Ver mais', style: t.labelLarge?.copyWith(color: c.primaria)),
+          ),
+        ),
+        if (_aberto) ..._maisDoInicio(),
+      ],
+    );
   }
 }
 
@@ -147,65 +201,6 @@ class _Passo extends ConsumerWidget {
   }
 }
 
-/// Avisos do Início: revisão da semana, mês apertado e limites estourando.
-/// Só aparece o que pede atenção agora.
-class _Avisos extends ConsumerWidget {
-  const _Avisos();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final hoje = ref.watch(hojeProvider);
-    final mes = hoje.substring(0, 7);
-    final t = Theme.of(context).textTheme;
-    final c = Cores.de(context);
-    final livre = ref.watch(livreProvider);
-    final pausadas = ref.watch(metasPausadasProvider);
-    final repo = ref.watch(repositorioProvider);
-    final revisada = ref.watch(marcasProvider).valueOrNull?.containsKey(marcaDaSemana(hoje)) ?? false;
-
-    Widget aviso({required Color ponto, required String texto, Color? fundo, String? acao, VoidCallback? aoTocar}) => Padding(
-          padding: const EdgeInsets.only(top: Espacos.m),
-          child: Cartao(
-            cor: fundo,
-            semBorda: fundo != null,
-            onTap: acao == null ? aoTocar : null,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Row(
-              children: [
-                Container(width: 10, height: 10, decoration: BoxDecoration(color: ponto, shape: BoxShape.circle)),
-                const SizedBox(width: 10),
-                Expanded(child: Text(texto, style: t.bodyMedium?.copyWith(fontSize: 13))),
-                if (acao != null) ...[const SizedBox(width: 10), BotaoPequeno(acao, aoTocar: aoTocar)],
-              ],
-            ),
-          ),
-        );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (!revisada)
-          aviso(ponto: c.calor, texto: 'Sua revisão da semana está pronta · 2 minutos', aoTocar: () => abrirRevisao(context)),
-        if (livre.livreCentavos < 0 && livre.rendaCentavos > 0 && livre.metasCentavos > 0)
-          aviso(
-            ponto: c.atencao,
-            fundo: c.atencaoSuave,
-            texto: 'Faltam ${reais(-livre.livreCentavos)} para fechar o mês. Pausar as metas libera ${reais(livre.metasCentavos)}; só o prazo delas estica.',
-            acao: 'Pausar',
-            aoTocar: () => repo?.marcar('pausa-$mes', {'em': hoje}),
-          ),
-        if (pausadas)
-          aviso(
-            ponto: c.tinta3,
-            texto: 'As metas estão pausadas neste mês.',
-            acao: 'Retomar',
-            aoTocar: () => repo?.desmarcar('pausa-$mes'),
-          ),
-      ],
-    );
-  }
-}
-
 class _MetasResumo extends ConsumerWidget {
   const _MetasResumo();
 
@@ -268,14 +263,11 @@ class _MetasResumo extends ConsumerWidget {
 }
 
 class _Contas extends ConsumerWidget {
-  const _Contas({this.semTopo = false, this.mostrarContas = true, this.mostrarCartoes = true});
+  const _Contas({this.mostrarContas = true, this.mostrarCartoes = true});
 
   /// O início mostra os cartões junto da foto do mês e as contas à parte.
   final bool mostrarContas;
   final bool mostrarCartoes;
-
-  /// Primeira coisa da coluna: o título não precisa de respiro em cima.
-  final bool semTopo;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -310,7 +302,7 @@ class _Contas extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (mostrarContas) ...[
-        TituloDeSecao('Contas', semTopo: semTopo),
+        const TituloDeSecao('Contas'),
         if (outras.isEmpty)
           const Cartao(padding: EdgeInsets.zero, child: Vazio('Nenhuma conta cadastrada.'))
         else

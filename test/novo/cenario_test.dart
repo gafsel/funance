@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:funances/novo/modelo/modelos.dart';
 import 'package:funances/novo/regras/cenario.dart';
 import 'package:funances/novo/regras/faturas.dart';
+import 'package:funances/novo/regras/livre.dart';
 import 'package:funances/novo/regras/organizacao.dart';
 
 const hoje = '2026-11-16';
@@ -267,6 +268,92 @@ void main() {
       expect(p.aPagarProximos.map((x) => x.id), ['hoje', 'no-limite']);
       expect(p.aReceberProximos.map((x) => x.id), ['entrada-no-limite']);
       expect(p.aReceberAtrasados, isEmpty);
+    });
+  });
+
+  group('para hoje', () {
+    LivreParaGastar livre({int renda = 500000, int compromissos = 300000, int metas = 50000, int gasto = 0}) => LivreParaGastar(
+          rendaCentavos: renda,
+          compromissosCentavos: compromissos,
+          metasCentavos: metas,
+          gastoCentavos: gasto,
+          diasRestantes: 15,
+        );
+
+    List<ItemParaHoje> montar(
+      List<Lancamento> previstos, {
+      bool revisaoFeita = true,
+      int passos = 0,
+      LivreParaGastar? livreDoMes,
+      bool pausadas = false,
+    }) =>
+        itensParaHoje(
+          pendencias: calcularPendencias(previstos, hoje),
+          hoje: hoje,
+          revisaoFeita: revisaoFeita,
+          passosSemConferir: passos,
+          livre: livreDoMes ?? livre(),
+          metasPausadas: pausadas,
+        );
+
+    test('vazio quando não há nada', () {
+      expect(montar(const []), isEmpty);
+    });
+
+    test('a ordem: atrasados, vence hoje, mês apertado, metas pausadas, conferência e revisão', () {
+      final itens = montar(
+        [
+          l('hoje', 'saida', 200, hoje, pago: false),
+          l('ontem', 'saida', 100, '2026-11-15', pago: false),
+          l('anteontem', 'saida', 100, '2026-11-14', pago: false),
+        ],
+        revisaoFeita: false,
+        passos: 2,
+        livreDoMes: livre(compromissos: 480000, gasto: 50000),
+        pausadas: true,
+      );
+      expect(itens.map((i) => i.tipo), [
+        TipoParaHoje.atrasada,
+        TipoParaHoje.atrasada,
+        TipoParaHoje.venceHoje,
+        TipoParaHoje.mesApertado,
+        TipoParaHoje.metasPausadas,
+        TipoParaHoje.conferencia,
+        TipoParaHoje.revisao,
+      ]);
+      expect(itens.where((i) => i.lancamento != null).map((i) => i.lancamento!.id), ['anteontem', 'ontem', 'hoje']);
+      expect(itens.firstWhere((i) => i.tipo == TipoParaHoje.conferencia).passos, 2);
+    });
+
+    test('vence hoje entra e amanhã não', () {
+      final itens = montar([
+        l('hoje', 'saida', 200, hoje, pago: false),
+        l('amanha', 'saida', 300, '2026-11-17', pago: false),
+      ]);
+      expect(itens.map((i) => (i.tipo, i.lancamento?.id)), [(TipoParaHoje.venceHoje, 'hoje')]);
+    });
+
+    test('recebimento não entra, nem atrasado nem de hoje', () {
+      final itens = montar([
+        l('freela', 'entrada', 120000, hoje, pago: false),
+        l('estorno', 'entrada', 4000, '2026-11-10', pago: false),
+      ]);
+      expect(itens, isEmpty);
+    });
+
+    test('mês apertado só com renda e metas maiores que zero', () {
+      // Precisa faltar dinheiro (livre < 0), ter renda lançada e metas a pausar.
+      final apertado = livre(renda: 500000, compromissos: 480000, metas: 50000);
+      expect(apertado.livreCentavos, -30000);
+      final itens = montar(const [], livreDoMes: apertado);
+      expect(itens.map((i) => i.tipo), [TipoParaHoje.mesApertado]);
+      expect(itens.single.faltaCentavos, 30000);
+      expect(itens.single.liberaCentavos, 50000);
+
+      expect(montar(const [], livreDoMes: livre(renda: 0, compromissos: 100000, metas: 50000)), isEmpty);
+      expect(montar(const [], livreDoMes: livre(renda: 500000, compromissos: 600000, metas: 0)), isEmpty);
+      // Com folga no mês, nada a avisar.
+      expect(montar(const [], livreDoMes: livre()), isEmpty);
     });
   });
 

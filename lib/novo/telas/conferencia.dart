@@ -8,7 +8,6 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/observability/app_logger.dart';
 import '../../firebase_ambiente.dart';
-import '../caminhos.dart';
 import '../dados/provedores.dart';
 import '../modelo/modelos.dart';
 import '../regras/conferencia.dart';
@@ -48,42 +47,17 @@ int? _lerSaldo(String texto) {
   return absoluto == null ? null : (t.startsWith('-') ? -absoluto : absoluto);
 }
 
-/// Convite no início: quantos passos estão sem conferir há uma semana.
-class ConviteParaConferir extends ConsumerWidget {
-  const ConviteParaConferir({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final c = Cores.de(context);
-    final t = Theme.of(context).textTheme;
-    final hoje = ref.watch(hojeProvider);
-    final passos = passosDaConferencia(
-      ref.watch(contasProvider).valueOrNull ?? const <Conta>[],
-      ref.watch(authProvider).valueOrNull?.uid,
-      ref.watch(situacoesDasFaturasProvider),
-    );
-    final parados = passos.where((x) => (diasSemConferir(x, hoje) ?? 999) >= 7).length;
-    if (passos.isEmpty || parados == 0) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: Espacos.p),
-      child: Cartao(
-        onTap: () => Navigator.of(context).pushNamed(caminhoDaConferencia),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Row(children: [
-          Icon(Icons.fact_check_outlined, size: 18, color: c.tinta2),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              '$parados de ${passos.length} contas e faturas sem conferir há uma semana ou mais',
-              style: t.bodyMedium?.copyWith(fontSize: 13),
-            ),
-          ),
-          Text('Conferir', style: t.labelLarge?.copyWith(color: c.primaria)),
-        ]),
-      ),
-    );
-  }
-}
+/// Quantas contas e faturas estão sem conferir há uma semana ou mais. O
+/// Início mostra isso em "Para hoje" e abre a conferência.
+final passosSemConferirProvider = Provider<int>((ref) {
+  final hoje = ref.watch(hojeProvider);
+  final passos = passosDaConferencia(
+    ref.watch(contasProvider).valueOrNull ?? const <Conta>[],
+    ref.watch(authProvider).valueOrNull?.uid,
+    ref.watch(situacoesDasFaturasProvider),
+  );
+  return passos.where((x) => (diasSemConferir(x, hoje) ?? 999) >= 7).length;
+});
 
 /// Como chamar a fatura de um passo para ela não se confundir com a outra
 /// do mesmo cartão: o mês em que vence e se está aberta ou fechada.

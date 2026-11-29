@@ -10,9 +10,11 @@ import '../regras/mascara.dart';
 import '../regras/organizacao.dart';
 import '../tema/tema_novo.dart';
 import 'categorias.dart';
+import 'conferencia.dart';
 import 'detalhe.dart';
 import 'formulario.dart';
 import 'pecas.dart';
+import 'revisao.dart';
 
 /// Os blocos da "foto do mês" que abre o app. Cada um responde uma pergunta
 /// com um número e um estado; tocar abre o detalhe.
@@ -544,7 +546,10 @@ class _TirarDeOutraState extends ConsumerState<_TirarDeOutra> {
 /// O que está atrasado e o que vence nos próximos sete dias, em dois
 /// totais. Tocar abre a lista, com o botão de pagar.
 class BlocoDasPendencias extends ConsumerWidget {
-  const BlocoDasPendencias({super.key});
+  const BlocoDasPendencias({super.key, this.semTopo = false});
+
+  /// Primeira coisa da coluna: o título não precisa de respiro em cima.
+  final bool semTopo;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -615,7 +620,7 @@ class BlocoDasPendencias extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const TituloDeSecao('A pagar'),
+        TituloDeSecao('A pagar', semTopo: semTopo),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           total('Atrasado', p.aPagarAtrasados, p.aPagarAtrasadoCentavos, atrasado: true),
           const SizedBox(width: Espacos.p),
@@ -670,24 +675,141 @@ class _ListaDePendencias extends ConsumerWidget {
                 destino: contas[l.contaDestinoId],
                 categoria: categorias[l.categoriaId],
                 onTap: () => abrirLancamento(context, ref, l),
-                acao: BotaoPequeno(
-                  l.ehEntrada ? 'Recebi' : 'Paguei',
-                  aoTocar: () async {
-                    final repo = ref.read(repositorioProvider);
-                    if (repo == null) return;
-                    final mensageiro = ScaffoldMessenger.of(context);
-                    await repo.efetivar(l, dia: hoje);
-                    mensageiro
-                      ..clearSnackBars()
-                      ..showSnackBar(SnackBar(
-                        duration: const Duration(seconds: 8),
-                        content: Text(l.ehEntrada ? 'Marcado como recebido hoje.' : 'Marcado como pago hoje.'),
-                        action: SnackBarAction(label: 'Desfazer', onPressed: () => repo.gravar(l)),
-                      ));
-                  },
-                ),
+                acao: BotaoPequeno(l.ehEntrada ? 'Recebi' : 'Paguei', aoTocar: () => _efetivar(context, ref, l, hoje)),
               ),
           ]),
+      ],
+    );
+  }
+}
+
+/// Marca a conta como paga (ou o recebimento como recebido) hoje, com o
+/// "Desfazer" na barra de baixo. Serve à lista das pendências e ao "Para hoje".
+Future<void> _efetivar(BuildContext context, WidgetRef ref, Lancamento l, String hoje) async {
+  final repo = ref.read(repositorioProvider);
+  if (repo == null) return;
+  final mensageiro = ScaffoldMessenger.of(context);
+  await repo.efetivar(l, dia: hoje);
+  mensageiro
+    ..clearSnackBars()
+    ..showSnackBar(SnackBar(
+      duration: const Duration(seconds: 8),
+      content: Text(l.ehEntrada ? 'Marcado como recebido hoje.' : 'Marcado como pago hoje.'),
+      action: SnackBarAction(label: 'Desfazer', onPressed: () => repo.gravar(l)),
+    ));
+}
+
+/// O que pede ação hoje, numa lista só: contas atrasadas ou que vencem hoje,
+/// o mês apertado, as metas pausadas, a conferência e a revisão da semana.
+/// Some quando não há nada. A montagem é da regra (`itensParaHoje`); aqui só
+/// se desenha.
+class BlocoParaHoje extends ConsumerWidget {
+  const BlocoParaHoje({super.key});
+
+  /// Quantas contas atrasadas aparecem antes de "ver todas".
+  static const _atrasadasVisiveis = 3;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hoje = ref.watch(hojeProvider);
+    final mes = hoje.substring(0, 7);
+    final c = Cores.de(context);
+    final t = Theme.of(context).textTheme;
+    final repo = ref.watch(repositorioProvider);
+    final itens = itensParaHoje(
+      pendencias: ref.watch(_pendenciasProvider),
+      hoje: hoje,
+      revisaoFeita: ref.watch(marcasProvider).valueOrNull?.containsKey(marcaDaSemana(hoje)) ?? false,
+      passosSemConferir: ref.watch(passosSemConferirProvider),
+      livre: ref.watch(livreProvider),
+      metasPausadas: ref.watch(metasPausadasProvider),
+    );
+    if (itens.isEmpty) return const SizedBox.shrink();
+
+    final contas = {for (final x in ref.watch(contasProvider).valueOrNull ?? const <Conta>[]) x.id: x};
+    final categorias = {for (final x in ref.watch(categoriasProvider).valueOrNull ?? const <Categoria>[]) x.id: x};
+
+    // Um aviso: ponto, texto e, se houver, o botão. Sem botão, a linha toda abre.
+    Widget aviso({required Color ponto, required String texto, Color? fundo, String? acao, VoidCallback? aoTocar}) => Material(
+          color: fundo ?? Colors.transparent,
+          child: InkWell(
+            onTap: acao == null ? aoTocar : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(children: [
+                Container(width: 10, height: 10, decoration: BoxDecoration(color: ponto, shape: BoxShape.circle)),
+                const SizedBox(width: 10),
+                Expanded(child: Text(texto, style: t.bodyMedium?.copyWith(fontSize: 13))),
+                if (acao != null) ...[const SizedBox(width: 10), BotaoPequeno(acao, aoTocar: aoTocar)],
+              ]),
+            ),
+          ),
+        );
+
+    Widget linhaDe(ItemParaHoje i) => switch (i.tipo) {
+          TipoParaHoje.atrasada || TipoParaHoje.venceHoje => Builder(builder: (context) {
+              final l = i.lancamento!;
+              return LinhaDeLancamento(
+                lancamento: l,
+                hoje: hoje,
+                conta: contas[l.contaId],
+                destino: contas[l.contaDestinoId],
+                categoria: categorias[l.categoriaId],
+                onTap: () => abrirLancamento(context, ref, l),
+                acao: BotaoPequeno('Paguei', aoTocar: () => _efetivar(context, ref, l, hoje)),
+              );
+            }),
+          TipoParaHoje.mesApertado => aviso(
+              ponto: c.atencao,
+              fundo: c.atencaoSuave,
+              texto: 'Faltam ${reais(i.faltaCentavos)} para fechar o mês. Pausar as metas libera ${reais(i.liberaCentavos)}; só o prazo delas estica.',
+              acao: 'Pausar',
+              aoTocar: () => repo?.marcar('pausa-$mes', {'em': hoje}),
+            ),
+          TipoParaHoje.metasPausadas => aviso(
+              ponto: c.tinta3,
+              texto: 'As metas estão pausadas neste mês.',
+              acao: 'Retomar',
+              aoTocar: () => repo?.desmarcar('pausa-$mes'),
+            ),
+          TipoParaHoje.conferencia => aviso(
+              ponto: c.calor,
+              texto: 'Conferir ${i.passos} ${i.passos == 1 ? 'conta ou fatura' : 'contas e faturas'} sem conferir há uma semana ou mais',
+              acao: 'Conferir',
+              aoTocar: () => Navigator.of(context).pushNamed(caminhoDaConferencia),
+            ),
+          TipoParaHoje.revisao => aviso(
+              ponto: c.calor,
+              texto: 'Sua revisão da semana está pronta · 2 minutos',
+              aoTocar: () => abrirRevisao(context),
+            ),
+        };
+
+    // Muitas atrasadas empurrariam o resto para baixo: mostra as primeiras e
+    // leva as demais para a lista do "A pagar".
+    final atrasadas = itens.where((i) => i.tipo == TipoParaHoje.atrasada).toList();
+    final escondidas = atrasadas.length > _atrasadasVisiveis ? atrasadas.skip(_atrasadasVisiveis).toSet() : const <ItemParaHoje>{};
+    final linhas = <Widget>[];
+    for (final i in itens) {
+      if (escondidas.contains(i)) continue;
+      linhas.add(linhaDe(i));
+      if (escondidas.isNotEmpty && i == atrasadas[_atrasadasVisiveis - 1]) {
+        linhas.add(InkWell(
+          onTap: () => abrirFolha<void>(context, (_) => const _ListaDePendencias(conjunto: _Conjunto.aPagarAtrasados), largura: 520, alta: true),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Text('Ver todas as ${atrasadas.length} atrasadas', style: t.labelLarge?.copyWith(color: c.primaria)),
+          ),
+        ));
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Não é a primeira coisa da coluna: o campo de lançar vem antes.
+        const TituloDeSecao('Para hoje'),
+        Lista(filhos: linhas),
       ],
     );
   }
