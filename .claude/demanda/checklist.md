@@ -9,3 +9,4 @@
 - Repositório é público: nada de nome de espaço, valor ou descrição de lançamento real em código, teste ou commit.
 - Comentários explicam o porquê, em português, no tom dos existentes.
 - Não mexer em lib/features/ nem lib/core/ (app antigo).
+- Um mesmo rótulo de valor ("Faltam", "Sobram") na mesma tela vem da mesma regra; duas contas diferentes com o mesmo nome confundem (origem: QA da v2.3, livre × comprometimento).
