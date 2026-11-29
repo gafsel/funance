@@ -79,6 +79,27 @@ List<Passo> passosDaConferencia(Iterable<Conta> contas, String? euId, Map<String
 int? diasSemConferir(Passo passo, String hoje) =>
     passo.conferidoAte == null ? null : diaDaChave(hoje).difference(diaDaChave(passo.conferidoAte!)).inDays;
 
+/// As compras de uma fatura que a pessoa ainda não viu: as do dia da última
+/// conferência em diante. O dia da conferência entra porque a hora não é
+/// gravada, e o que foi lançado depois dela, no mesmo dia, ficaria de fora.
+/// Sem conferência anterior, são todas.
+List<Lancamento> comprasDesde(List<Lancamento> compras, String? desde) =>
+    desde == null ? compras : compras.where((l) => l.dia.compareTo(desde) >= 0).toList();
+
+/// A janela da conferência de uma conta: [ancora] é o último dia que se
+/// presume que bateu e [inicio] é o primeiro dia de lançamentos a consultar.
+///
+/// Com conferência anterior (até hoje, inclusive), os lançamentos começam no
+/// próprio dia dela, pelo mesmo motivo de [comprasDesde], e o dia que se
+/// presume que bateu é a véspera. Sem conferência, olha os últimos 45 dias.
+({String ancora, String inicio}) janelaDaConferenciaDaConta(String? conferidoAte, String hoje) {
+  if (conferidoAte != null && conferidoAte.compareTo(hoje) <= 0) {
+    return (ancora: somarDias(conferidoAte, -1), inicio: conferidoAte);
+  }
+  final ancora = somarDias(hoje, -45);
+  return (ancora: ancora, inicio: somarDias(ancora, 1));
+}
+
 /// O saldo com que a conta fechou cada dia, de [desde] até [hoje], andando
 /// para trás a partir do saldo de hoje. [movimentoPorDia] é o quanto a
 /// conta variou em cada dia (positivo entrou, negativo saiu).

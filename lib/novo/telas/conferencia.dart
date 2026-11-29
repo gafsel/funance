@@ -566,7 +566,7 @@ class _PassoDoCartaoState extends ConsumerState<_PassoDoCartao> {
         .where((l) => !l.ehTransferencia)
         .toList()
       ..sort((a, b) => b.dia.compareTo(a.dia));
-    final novas = desde == null ? compras : compras.where((l) => l.dia.compareTo(desde) > 0).toList();
+    final novas = comprasDesde(compras, desde);
     final informado = _lerSaldo(_total.text);
     final bate = informado != null && informado == f.totalCentavos;
     final conferidaEm = cartao.faturasConferidas[f.id];
@@ -638,7 +638,7 @@ class _PassoDoCartaoState extends ConsumerState<_PassoDoCartao> {
       ),
       TituloDeSecao(
         desde == null ? 'Compras desta fatura' : 'Lançado nesta fatura desde a última conferência',
-        detalhe: desde == null ? '${compras.length}' : '${novas.length} desde ${diaPorExtenso(desde, hoje)}',
+        detalhe: desde == null ? '${compras.length}' : '${novas.length} desde ${diaPorExtenso(desde, hoje)}, inclusive',
       ),
       if (carregando)
         const Cartao(child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))))
@@ -876,10 +876,12 @@ class _PassoDaContaState extends ConsumerState<_PassoDaConta> {
     final informado = _lerSaldo(_saldo.text);
     final bate = informado != null && informado == saldoHoje;
 
-    // A busca parte da última conferência (quando o saldo batia). Sem
-    // conferência anterior, olha os últimos 45 dias.
-    final desde = conta.conferidoAte != null && conta.conferidoAte!.compareTo(hoje) < 0 ? conta.conferidoAte! : somarDias(hoje, -45);
-    final feitos = (ref.watch(_feitosDesdeProvider(somarDias(desde, 1))).valueOrNull ?? const <Lancamento>[])
+    // A busca parte da véspera da última conferência (o dia dela não é dado
+    // como certo: pode ter lançamento feito depois). Sem conferência
+    // anterior, olha os últimos 45 dias.
+    final janela = janelaDaConferenciaDaConta(conta.conferidoAte, hoje);
+    final desde = janela.ancora;
+    final feitos = (ref.watch(_feitosDesdeProvider(janela.inicio)).valueOrNull ?? const <Lancamento>[])
         .where((l) => l.efetivado && (l.contaId == conta.id || l.contaDestinoId == conta.id))
         .toList();
     final movimentoPorDia = <String, int>{};

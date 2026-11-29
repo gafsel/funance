@@ -94,6 +94,38 @@ void main() {
     expect(passos.single.id, 'cartao');
   });
 
+  group('o dia da última conferência entra', () {
+    test('fatura: compra no próprio dia da conferência aparece, a do dia anterior não', () {
+      final compras = [compra('antes', 1000, '2026-11-13'), compra('no dia', 2000, '2026-11-14'), compra('depois', 3000, '2026-11-15')];
+      expect(comprasDesde(compras, '2026-11-14').map((l) => l.id), ['no dia', 'depois']);
+    });
+
+    test('fatura nunca conferida: todas as compras', () {
+      final compras = [compra('a', 1000, '2026-11-13'), compra('b', 2000, '2026-11-14')];
+      expect(comprasDesde(compras, null), hasLength(2));
+    });
+
+    test('conta: a consulta começa no dia da conferência e a véspera é o dia que bate', () {
+      final janela = janelaDaConferenciaDaConta('2026-11-10', '2026-11-16');
+      expect(janela.inicio, '2026-11-10');
+      expect(janela.ancora, '2026-11-09');
+    });
+
+    test('conta conferida hoje: hoje é o único dia a olhar, e ontem bate', () {
+      final janela = janelaDaConferenciaDaConta('2026-11-16', '2026-11-16');
+      expect(janela.inicio, '2026-11-16');
+      expect(janela.ancora, '2026-11-15');
+      final saldos = saldosNoFimDeCadaDia(saldoHoje: 100000, hoje: '2026-11-16', desde: janela.ancora, movimentoPorDia: {'2026-11-16': -5000});
+      expect(saldos, {'2026-11-16': 100000, '2026-11-15': 105000});
+    });
+
+    test('conta nunca conferida: últimos 45 dias, como antes', () {
+      final janela = janelaDaConferenciaDaConta(null, '2026-11-16');
+      expect(janela.ancora, '2026-10-02');
+      expect(janela.inicio, '2026-10-03');
+    });
+  });
+
   test('saldo no fim de cada dia, andando para trás a partir de hoje', () {
     final saldos = saldosNoFimDeCadaDia(
       saldoHoje: 100000,
