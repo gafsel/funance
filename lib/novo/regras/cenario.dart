@@ -28,8 +28,9 @@ class Comprometimento {
   /// Faturas com vencimento no mês, com o que veio da anterior.
   final int faturasCentavos;
 
-  /// Dessas faturas, a parte que ainda está aberta. É a única que dá para
-  /// segurar agora; as fechadas já têm valor certo.
+  /// Dessas faturas, as compras das que ainda estão abertas. É a única parte
+  /// que dá para segurar agora; as fechadas e o que veio da anterior já têm
+  /// valor certo.
   final int faturaAbertaCentavos;
 
   int get faturasFechadasCentavos => faturasCentavos - faturaAbertaCentavos;
@@ -78,7 +79,12 @@ Comprometimento calcularComprometimento({
   for (final s in faturas) {
     if (s.fatura.vencimento.startsWith(mes) && s.devidoCentavos > 0) {
       devidoEmFaturas += s.devidoCentavos;
-      if (s.aberta) emAberto += s.devidoCentavos;
+      if (s.aberta) {
+        // Só as compras do ciclo dá para segurar: o que veio da anterior
+        // (rotativo) já está devido. Com crédito, vale o próprio devido.
+        final compras = s.fatura.totalCentavos > 0 ? s.fatura.totalCentavos : 0;
+        emAberto += compras < s.devidoCentavos ? compras : s.devidoCentavos;
+      }
     }
   }
   return Comprometimento(entraCentavos: entra, contasCentavos: sai, faturasCentavos: devidoEmFaturas, faturaAbertaCentavos: emAberto);

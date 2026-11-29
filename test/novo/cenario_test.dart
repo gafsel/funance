@@ -111,6 +111,20 @@ void main() {
       expect(c.faturasFechadasCentavos, 120000);
     });
 
+    test('na fatura aberta, o que veio da anterior não conta como ajustável', () {
+      Fatura aberta(int total) => Fatura(id: 'g', contaId: 'cartao', vencimento: '2026-11-28', fechamento: '2026-11-20', inicio: '2026-10-20', fim: '2026-11-19', totalCentavos: total);
+      // Rotativo de 30 mil da anterior: só as compras do ciclo dá para segurar.
+      final rotativo = calcularComprometimento(mes: '2026-11', contas: contas, faturas: [SituacaoDaFatura(aberta(45000), 30000, hoje)], lancamentos: const []);
+      expect(rotativo.faturasCentavos, 75000);
+      expect(rotativo.faturaAbertaCentavos, 45000);
+      expect(rotativo.faturasFechadasCentavos, 30000);
+      // Crédito de 10 mil da anterior: o ajustável é o próprio devido.
+      final credito = calcularComprometimento(mes: '2026-11', contas: contas, faturas: [SituacaoDaFatura(aberta(45000), -10000, hoje)], lancamentos: const []);
+      expect(credito.faturasCentavos, 35000);
+      expect(credito.faturaAbertaCentavos, 35000);
+      expect(credito.faturasFechadasCentavos, 0);
+    });
+
     test('sem renda, vale o total comprometido e não há marco', () {
       final c = calcularComprometimento(
         mes: '2026-11',
